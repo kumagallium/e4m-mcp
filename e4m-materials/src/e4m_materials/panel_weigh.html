@@ -1,0 +1,180 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { --fg: #1f2933; --sub: #6b7280; --line: #e5e7eb; --bg: #ffffff; --head: #f6f7f9; }
+  :root[data-theme="dark"] { --fg: #e5e7eb; --sub: #9ca3af; --line: #374151; --bg: #1b1d21; --head: #25282e; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--fg);
+               font: 14px/1.5 system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  #wrap { padding: 12px 14px; }
+  #head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+  #comp { font-size: 17px; font-weight: 600; }
+  #total { color: var(--sub); }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  thead th { background: var(--head); font-weight: 600; color: var(--sub); font-size: 12px; }
+  td.mass { font-weight: 600; }
+  tfoot td { border-bottom: none; color: var(--sub); }
+  #msg { color: var(--sub); padding: 8px 0; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="head" hidden><span id="comp"></span><span id="total"></span></div>
+  <div id="msg"></div>
+  <table id="tbl" hidden>
+    <thead><tr><th id="h-el"></th><th id="h-am"></th><th id="h-wt"></th><th id="h-mass"></th></tr></thead>
+    <tbody id="rows"></tbody>
+    <tfoot><tr><td id="f-total"></td><td></td><td id="f-wt"></td><td id="f-mass" class="mass"></td></tr></tfoot>
+  </table>
+</div>
+<script>
+// 秤量計算の結果（元素ごとの質量）を表にして見せるだけの画面。
+// 外へは何も読みに行かず、ホストの道具も呼ばない。値はすべて textContent で入れる。
+(function () {
+  var INIT_ID = 1;
+  var TEXT = {
+    ja: { el: "元素", am: "原子量", wt: "重量%", mass: "秤量値", total: "合計",
+          waiting: "結果を待っています…", empty: "結果に表がありません。" },
+    en: { el: "Element", am: "Atomic mass", wt: "wt%", mass: "Mass to weigh", total: "Total",
+          waiting: "Waiting for the result…", empty: "No table in the result." }
+  };
+  var UNIT = { gram: "g", kilogram: "kg", milligram: "mg", microgram: "µg" };
+  var lang = "en";
+  var input = null;
+  var rows = null;
+  var failed = "";
+
+  function $(id) { return document.getElementById(id); }
+  function send(msg) { msg.jsonrpc = "2.0"; window.parent.postMessage(msg, "*"); }
+  function reportSize() {
+    send({ method: "ui/notifications/size-changed",
+           params: { height: Math.ceil(document.documentElement.scrollHeight) } });
+  }
+  // 有効 6 桁に丸め、末尾の 0 を落とす
+  function num(v) { return String(Number(Number(v).toPrecision(6))); }
+  function unitText(u) { return UNIT[u] || String(u || ""); }
+
+  function applyContext(ctx) {
+    if (!ctx) return;
+    if (ctx.theme === "dark" || ctx.theme === "light") document.documentElement.dataset.theme = ctx.theme;
+    if (typeof ctx.locale === "string") lang = ctx.locale.toLowerCase().indexOf("ja") === 0 ? "ja" : "en";
+  }
+
+  // 結果から行の一覧を取り出す。structuredContent を優先し、無ければ text を JSON として読む
+  function rowsFrom(result) {
+    var out = [];
+    var sc = result && result.structuredContent;
+    var list = sc && Array.isArray(sc.result) ? sc.result : null;
+    if (!list) {
+      list = [];
+      var items = (result && Array.isArray(result.content)) ? result.content : [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type !== "text") continue;
+        try {
+          var v = JSON.parse(items[i].text);
+          if (Array.isArray(v)) list = list.concat(v); else list.push(v);
+        } catch (e) { /* JSON でない文字は表にしない */ }
+      }
+    }
+    for (var j = 0; j < list.length && out.length < 200; j++) {
+      var r = list[j];
+      if (!r || typeof r.element !== "string" || !isFinite(r.value)) continue;
+      out.push({ element: r.element.slice(0, 12), atomicMass: Number(r.atomic_mass),
+                 value: Number(r.value), unit: unitText(r.unit) });
+    }
+    return out;
+  }
+
+  function cell(tr, text, cls) {
+    var td = document.createElement("td");
+    td.textContent = text;
+    if (cls) td.className = cls;
+    tr.appendChild(td);
+  }
+
+  function render() {
+    var t = TEXT[lang];
+    $("h-el").textContent = t.el; $("h-am").textContent = t.am;
+    $("h-wt").textContent = t.wt; $("h-mass").textContent = t.mass;
+    $("f-total").textContent = t.total;
+
+    var comp = input && typeof input.composition === "string" ? input.composition.slice(0, 80) : "";
+    $("comp").textContent = comp;
+    $("head").hidden = !comp;
+
+    var body = $("rows");
+    while (body.firstChild) body.removeChild(body.firstChild);
+    if (!rows || rows.length === 0) {
+      $("tbl").hidden = true;
+      $("total").textContent = "";
+      $("msg").textContent = failed || (rows ? t.empty : t.waiting);
+      $("msg").hidden = false;
+      reportSize();
+      return;
+    }
+    var total = 0;
+    for (var i = 0; i < rows.length; i++) total += rows[i].value;
+    var unit = rows[0].unit;
+    for (var k = 0; k < rows.length; k++) {
+      var r = rows[k];
+      var tr = document.createElement("tr");
+      cell(tr, r.element);
+      cell(tr, isFinite(r.atomicMass) ? num(r.atomicMass) : "");
+      cell(tr, total > 0 ? (r.value / total * 100).toFixed(2) : "");
+      cell(tr, num(r.value) + " " + r.unit, "mass");
+      body.appendChild(tr);
+    }
+    $("f-wt").textContent = "100.00";
+    $("f-mass").textContent = num(total) + " " + unit;
+    $("total").textContent = num(total) + " " + unit;
+    $("msg").hidden = true;
+    $("tbl").hidden = false;
+    reportSize();
+  }
+
+  window.addEventListener("message", function (ev) {
+    if (ev.source !== window.parent) return;
+    var m = ev.data;
+    if (!m || m.jsonrpc !== "2.0") return;
+    if (m.id === INIT_ID && m.result) {
+      applyContext(m.result.hostContext);
+      send({ method: "ui/notifications/initialized" });
+      render();
+      return;
+    }
+    if (m.method === "ui/notifications/tool-input") {
+      input = (m.params && m.params.arguments) || null;
+      render();
+      return;
+    }
+    if (m.method === "ui/notifications/tool-result") {
+      var p = m.params || {};
+      rows = rowsFrom(p);
+      failed = "";
+      if (p.isError) {
+        var c = Array.isArray(p.content) ? p.content : [];
+        for (var i = 0; i < c.length; i++) {
+          if (c[i].type === "text") { failed = String(c[i].text || "").slice(0, 400); break; }
+        }
+      }
+      render();
+      return;
+    }
+    if (m.method === "ui/notifications/host-context-changed") {
+      applyContext(m.params);
+      render();
+      return;
+    }
+    // ホストからの要求（終了の合図など）には空の結果で答える
+    if (m.method && m.id !== undefined) send({ id: m.id, result: {} });
+  });
+  send({ id: INIT_ID, method: "ui/initialize",
+         params: { appInfo: { name: "e4m-materials-weigh", version: "0.2.0" },
+                   appCapabilities: {}, protocolVersion: "2026-01-26" } });
+})();
+</script>
+</body>
+</html>

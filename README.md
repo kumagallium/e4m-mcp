@@ -69,6 +69,25 @@ docker build -f e4m-data/Dockerfile      -t e4m/data      .
 }
 ```
 
+### 画面つきのツール（MCP Apps）
+
+`e4m_get_weigh`（秤量計算）は、結果を表で見せる画面（[MCP Apps](https://modelcontextprotocol.io/)）を持っています。
+[Graphium](https://github.com/kumagallium/Graphium) のような対応クライアントでは、ノートやチャットに表として残せます。
+画面に対応しないクライアントでは、これまでどおり JSON が返ります。
+
+`cwd` を読まないクライアント（Graphium など）では、場所を `--directory` で渡します：
+
+```json
+{
+  "mcpServers": {
+    "e4m-materials": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/e4m-mcp/e4m-materials", "python", "-m", "e4m_materials"]
+    }
+  }
+}
+```
+
 ---
 
 ## 各サーバーの詳細

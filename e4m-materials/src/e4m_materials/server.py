@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 import os
 import pathlib
+from importlib import resources
 from typing import Annotated, Literal
 import pandas as pd
 import pint
@@ -16,6 +17,13 @@ u.define('percent = 1e-2 frac = pct')
 u.define('ppm = 1e-6 fraction')
 
 DATA_DIR = pathlib.Path(__file__).parent.parent.parent / "data"
+
+# MCP Apps の画面（ui://）。画面つきの道具は、対応するホスト（Graphium など）でノートやチャットに表として出る。
+# 画面に対応しないホスト（Dify など）では、これまでどおり結果の JSON だけが返る
+WEIGH_PANEL_URI = "ui://e4m-materials/weigh.html"
+PANEL_MIME = "text/html;profile=mcp-app"
+# 読むだけ・外の世界に触れない道具だと宣言する（ホストが毎回の確認を省ける）
+_READ_ONLY = {"readOnlyHint": True, "openWorldHint": False}
 
 mcp = FastMCP(
     name="e4m-materials",
@@ -143,11 +151,21 @@ def e4m_get_atom_percent(
     except Exception as e:
         raise ValueError(f"組成解析に失敗しました: {e}") from e
 
-@mcp.tool()
+@mcp.resource(WEIGH_PANEL_URI, mime_type=PANEL_MIME)
+def weigh_panel() -> str:
+    """秤量計算の結果を表で見せる画面（MCP Apps）。"""
+    return resources.files("e4m_materials").joinpath("panel_weigh.html").read_text(encoding="utf-8")
+
+# 引数の並びと title は、ホストが作る入力欄の並びと見出しになる（組成 → 質量 → 単位）
+@mcp.tool(
+    title="秤量計算 (Weighing calculator)",
+    annotations=_READ_ONLY,
+    meta={"ui": {"resourceUri": WEIGH_PANEL_URI}},
+)
 def e4m_get_weigh(
-    mass: Annotated[float, Field(gt=0, description="全体の質量")],
-    mass_unit: Annotated[str, Field(description="質量の単位 (例: 'gram', 'kilogram', 'mg')")],
-    composition: Annotated[str, Field(description="組成式 (例: 'Al3V', 'Fe2O3')")],
+    composition: Annotated[str, Field(title="組成式", description="組成式 (例: 'Al3V', 'Fe2O3')")],
+    mass: Annotated[float, Field(gt=0, title="質量", description="全体の質量")],
+    mass_unit: Annotated[str, Field(title="単位", description="質量の単位 (例: 'g', 'mg', 'kg')")] = "g",
 ) -> list[dict]:
     """指定した質量を組成比に応じて各元素に分配する。"""
     try:

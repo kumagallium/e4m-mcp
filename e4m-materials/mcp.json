@@ -3,7 +3,7 @@
   "name": "e4m-materials",
   "display_name": "材料科学ツール",
   "description": "組成変換（原子%・重量%・体積%）、体積・質量計算、元素物性データを提供する。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "E4M",
   "port": 8001,
   "transport": "sse",
